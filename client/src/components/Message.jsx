@@ -1,49 +1,97 @@
-import { Fragment } from "react";
+import { lazy, memo, Suspense, useRef, useState } from "react";
+import { CheckIcon, CopyIcon, RetryIcon, SparkIcon } from "./Icons.jsx";
+import { copyText } from "../lib/clipboard.js";
 
-// Minimal, XSS-safe markdown: fenced code, inline code, bold. Everything is rendered as React text nodes.
-function inline(text, keyPrefix) {
-  const parts = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g);
-  return parts.map((p, i) => {
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 2) return <code key={`${keyPrefix}${i}`}>{p.slice(1, -1)}</code>;
-    if (p.startsWith("**") && p.endsWith("**") && p.length > 4) return <strong key={`${keyPrefix}${i}`}>{p.slice(2, -2)}</strong>;
-    return <Fragment key={`${keyPrefix}${i}`}>{p}</Fragment>;
-  });
+// Markdown + syntax highlighting is the heaviest part of the bundle: load it after the login screen.
+const loadMarkdown = () => import("./Markdown.jsx");
+const Markdown = lazy(loadMarkdown);
+/** Start fetching the chunk early (Chat calls this on mount) so replies never flash unrendered text. */
+export const preloadMarkdown = () => {
+  loadMarkdown().catch(() => {});
+};
+
+function TypingIndicator() {
+  return (
+    <span className="typing" role="status" aria-label="Assistant is thinking">
+      <i /><i /><i />
+    </span>
+  );
 }
 
-function Rich({ text }) {
-  const segments = text.split(/```(\w*)\n?([\s\S]*?)(?:```|$)/g);
-  const out = [];
-  for (let i = 0; i < segments.length; i += 3) {
-    if (segments[i]) out.push(<p key={`t${i}`} className="text">{inline(segments[i], `i${i}`)}</p>);
-    if (i + 2 < segments.length) {
-      out.push(
-        <pre key={`c${i}`}>
-          {segments[i + 1] && <span className="lang">{segments[i + 1]}</span>}
-          <code>{segments[i + 2]}</code>
-        </pre>
-      );
+function CopyButton({ text }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef(null);
+  async function copy() {
+    if (await copyText(text)) {
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1800);
     }
   }
-  return <>{out}</>;
+  return (
+    <button type="button" className="icon-btn" onClick={copy} aria-label={copied ? "Copied" : "Copy reply"} title="Copy">
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </button>
+  );
 }
 
-export default function Message({ message }) {
-  const { role, content, intent, confidence, entities = [], streaming } = message;
+function NluChips({ intent, confidence, entities }) {
+  if (!intent) return null;
   return (
-    <div className={`msg ${role}`}>
-      <div className="avatar" aria-hidden="true">{role === "user" ? "🧑" : "🤖"}</div>
-      <div className="bubble">
-        {role === "assistant" ? <Rich text={content || ""} /> : <p className="text">{content}</p>}
-        {streaming && !content && <span className="typing"><i /><i /><i /></span>}
-        {role === "user" && intent && (
-          <div className="nlu">
-            <span className="chip intent" title={`confidence ${confidence}`}>intent: {intent}</span>
-            {entities.map((e, i) => (
-              <span key={i} className={`chip ent ${e.type}`} title={e.type}>{e.text} · {e.type.toLowerCase()}</span>
-            ))}
-          </div>
-        )}
-      </div>
+    <div className="nlu" aria-label="Detected intent and entities">
+      <span className="chip intent" title={`confidence ${confidence}`}>{intent.replace(/_/g, " ")}</span>
+      {entities?.map((e, i) => (
+        <span key={`${e.start}-${i}`} className="chip" title={e.type}>
+          {e.text} <small>{e.type.toLowerCase()}</small>
+        </span>
+      ))}
     </div>
   );
 }
+
+function Message({ message, onRetry }) {
+  const { role, content, streaming, interrupted, failed } = message;
+
+  if (role === "user") {
+    return (
+      <article className="row user" aria-label="You said">
+        <div className="user-col">
+          <div className="bubble">{content}</div>
+          <NluChips intent={message.intent} confidence={message.confidence} entities={message.entities} />
+        </div>
+      </article>
+    );
+  }
+
+  const waiting = streaming && !content;
+  return (
+    <article className={`row assistant${streaming ? " streaming" : ""}`} aria-label="Assistant replied" aria-busy={streaming || undefined}>
+      <div className="avatar" aria-hidden="true"><SparkIcon width={16} height={16} /></div>
+      <div className="content">
+        {waiting ? (
+          <TypingIndicator />
+        ) : (
+          <Suspense fallback={<div className="md-skeleton" aria-hidden="true" />}>
+            <Markdown>{content}</Markdown>
+          </Suspense>
+        )}
+        {interrupted && !streaming && <p className="note">Generation stopped.</p>}
+        {failed && !streaming && (
+          <p className="note error-note">
+            {failed}{" "}
+            {onRetry && (
+              <button type="button" className="link" onClick={onRetry}><RetryIcon width={14} height={14} /> Retry</button>
+            )}
+          </p>
+        )}
+        {!streaming && content && (
+          <div className="actions">
+            <CopyButton text={content} />
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export default memo(Message);
