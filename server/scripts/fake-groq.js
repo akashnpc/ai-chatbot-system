@@ -85,6 +85,16 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   let closed = false;
   res.on("close", () => (closed = true));
+  const last = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+  if (/think/i.test(last)) {
+    // reasoning models stream `reasoning` deltas (no visible content) before the answer
+    for (let i = 0; i < 6 && !closed; i++) {
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning: "hmm " } }] })}
+
+`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
   const tokens = reply.match(/\s*\S+|\s+/g) || [];
   for (const t of tokens) {
     if (closed) return;

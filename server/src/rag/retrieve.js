@@ -4,7 +4,7 @@ import { contentTerms } from "./text.js";
 
 const RRF_K = 60;
 const CANDIDATES = 20;
-const RELATIVE_CUTOFF = 0.7; // within a sub-query, drop dense matches scoring below 70% of its best match
+const RELATIVE_CUTOFF = 0.8; // within a sub-query, drop dense matches scoring below 80% of its best match
 const MAX_SUBQUERIES = 3;
 
 /** Okapi BM25 over the candidate chunks. Returns Map(chunkIndex -> score) for chunks matching at least one term. */

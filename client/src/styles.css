@@ -210,3 +210,5 @@ input, textarea { background: var(--bg); border: 1px solid var(--border); border
 .source-detail strong { color: var(--text); display: block; margin-bottom: 2px; }
 .cite { font-size: .7em; font-weight: 600; color: var(--accent); padding: 0 2px; cursor: help; }
 .cite::before { content: "["; } .cite::after { content: "]"; }
+.thinking-label { margin-left: 8px; font-style: normal; font-size: .85rem; color: var(--text-2); }
+.typing { align-items: center; }

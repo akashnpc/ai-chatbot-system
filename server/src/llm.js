@@ -49,6 +49,7 @@ export function createLlm(config, fetchImpl = globalThis.fetch) {
 
     const decoder = new TextDecoder();
     let buffer = "";
+    let signalled = false;
     for await (const chunk of res.body) {
       buffer += decoder.decode(chunk, { stream: true });
       let nl;
@@ -59,8 +60,12 @@ export function createLlm(config, fetchImpl = globalThis.fetch) {
         const data = line.slice(5).trim();
         if (data === "[DONE]") return;
         try {
-          const delta = JSON.parse(data).choices?.[0]?.delta?.content;
-          if (delta) yield delta;
+          const delta = JSON.parse(data).choices?.[0]?.delta;
+          if (delta?.content) yield delta.content;
+          else if ((delta?.reasoning || delta?.reasoning_content) && !signalled) {
+            signalled = true;
+            yield { reasoning: true }; // lets the caller show "thinking" while a reasoning model works silently
+          }
         } catch {
           // ignore malformed keep-alive / partial lines
         }

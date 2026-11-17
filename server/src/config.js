@@ -18,6 +18,7 @@ export function loadConfig(env = process.env) {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
+    sseHeartbeatMs: num(env.SSE_HEARTBEAT_MS, 15000), // keep-alive comment on idle streams (reasoning pauses)
     maxMessageChars: num(env.MAX_MESSAGE_CHARS, 4000),
     // Conversation memory: how much history is sent to the model.
     memoryMaxMessages: num(env.MEMORY_MAX_MESSAGES, 20),
@@ -28,7 +29,9 @@ export function loadConfig(env = process.env) {
     embeddingsModel: env.EMBEDDINGS_MODEL || "Xenova/all-MiniLM-L6-v2",
     embeddingsApiUrl: env.EMBEDDINGS_API_URL || "",
     embeddingsApiKey: env.EMBEDDINGS_API_KEY || "",
-    embeddingsWarmup: (env.EMBEDDINGS_WARMUP || "true") !== "false", // load the local model at startup
+    // Load the local model at startup? Default: yes in development, no in production, so a small host (e.g. 512 MB) only
+  // pays the ~150 MB when someone actually uploads or searches documents. Set EMBEDDINGS_WARMUP=true/false to override.
+  embeddingsWarmup: env.EMBEDDINGS_WARMUP ? env.EMBEDDINGS_WARMUP !== "false" : (env.NODE_ENV || "development") !== "production",
     hfCacheDir: env.HF_CACHE_DIR || "",
     maxUploadBytes: num(env.MAX_UPLOAD_BYTES, 10 * 1024 * 1024),
     maxDocsPerUser: num(env.MAX_DOCS_PER_USER, 25),

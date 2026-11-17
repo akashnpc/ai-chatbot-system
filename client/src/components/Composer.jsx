@@ -15,6 +15,10 @@ export default function Composer({ value, onChange, onSend, onStop, generating, 
   }, [value]);
 
   function onKeyDown(e) {
+    if (e.key === "Escape" && generating) {
+      onStop();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (!generating) onSend();
@@ -54,7 +58,7 @@ export default function Composer({ value, onChange, onSend, onStop, generating, 
           </button>
         )}
       </div>
-      <p className="hint">Enter to send · Shift+Enter for a new line{value.length > MAX_CHARS * 0.8 ? ` · ${value.length}/${MAX_CHARS}` : ""}</p>
+      <p className="hint">{generating ? "Esc to stop" : "Enter to send · Shift+Enter for a new line"}{value.length > MAX_CHARS * 0.8 ? ` · ${value.length}/${MAX_CHARS}` : ""}</p>
     </form>
   );
 }

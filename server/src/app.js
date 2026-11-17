@@ -8,10 +8,8 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { User, Conversation } from "./models.js";
 import { analyze } from "./nlu.js";
-import { buildPrompt, LlmError } from "./llm.js";
 import { documentRoutes } from "./routes/documents.js";
-import { Document } from "./models.js";
-import { retrieve } from "./rag/retrieve.js";
+import { chatRoutes } from "./routes/chat.js";
 
 const isId = (id) => mongoose.isValidObjectId(id);
 
@@ -135,6 +133,7 @@ export function createApp({ config, llm, embedder }) {
       id: String(m._id),
       role: m.role,
       content: m.content,
+      clientId: m.clientId,
       intent: m.intent,
       confidence: m.confidence,
       entities: m.entities || [],
@@ -230,91 +229,8 @@ export function createApp({ config, llm, embedder }) {
   // ---- Documents (RAG library) ----
   if (embedder) app.use("/api/documents", documentRoutes({ config, embedder, requireAuth, asyncH }));
 
-  // ---- Chat: send a message, stream the reply as Server-Sent Events ----
-  app.post(
-    "/api/conversations/:id/messages",
-    requireAuth,
-    chatLimiter,
-    asyncH(async (req, res) => {
-      const { content, useDocuments } = z
-        .object({ content: z.string().trim().min(1).max(config.maxMessageChars), useDocuments: z.boolean().optional() })
-        .parse(req.body);
-      const conv = await loadOwned(req, res);
-      if (!conv) return;
-      const user = await User.findById(req.userId);
-
-      const analysis = analyze(content);
-      conv.messages.push({
-        role: "user",
-        content,
-        intent: analysis.intent,
-        confidence: analysis.confidence,
-        entities: analysis.entities,
-      });
-      if (conv.messages.length === 1) conv.title = content.replace(/\s+/g, " ").slice(0, 60);
-      await conv.save();
-
-      res.status(200).set({
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      });
-      res.flushHeaders?.();
-      const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      send("meta", { conversationId: String(conv._id), title: conv.title, intent: analysis.intent, confidence: analysis.confidence, entities: analysis.entities });
-
-      const ac = new AbortController();
-      res.on("close", () => {
-        if (!res.writableEnded) ac.abort();
-      });
-
-      let reply = "";
-      let sources = null;
-      try {
-        // Document mode (RAG): retrieve excerpts for real questions, skip it for small talk.
-        let rag = null;
-        const social = ["greeting", "farewell", "thanks", "small_talk", "help"].includes(analysis.intent);
-        if (embedder && useDocuments !== false && !social && (await Document.exists({ user: req.userId }))) {
-          // A very short follow-up ("and its price?") is searched together with the previous question.
-          const prevQuestion = [...conv.messages].reverse().slice(1).find((m) => m.role === "user")?.content;
-          const query = content.split(/\s+/).length < 6 && prevQuestion ? `${prevQuestion} ${content}` : content;
-          const { excerpts } = await retrieve({ userId: req.userId, query, embedder, topK: config.ragTopK, maxChars: config.ragContextChars });
-          rag = { excerpts };
-          sources = excerpts.map(({ text, ...s }) => s);
-          send("sources", { sources });
-        }
-
-        if (!llm.configured) {
-          // Honest demo mode: no LLM key is set, so show what the NLU layer detected.
-          reply =
-            "⚠️ **Demo mode** — no language model API key (`GROQ_API_KEY`) is configured on this server, so I can't generate real answers yet.\n\n" +
-            `Here is what my understanding layer detected in your message:\n- **Intent:** ${analysis.intent} (confidence ${analysis.confidence})\n- **Entities:** ` +
-            (analysis.entities.length ? analysis.entities.map((e) => `${e.text} (${e.type})`).join(", ") : "none");
-          for (const part of reply.match(/[\s\S]{1,24}/g)) send("token", { delta: part });
-        } else {
-          const prompt = buildPrompt({ history: conv.messages, userName: user?.name, analysis, config, rag });
-          for await (const delta of llm.stream(prompt, { signal: ac.signal })) {
-            reply += delta;
-            send("token", { delta });
-          }
-        }
-      } catch (err) {
-        if (err.name !== "AbortError") {
-          const message = err instanceof LlmError ? err.message : "Something went wrong generating a reply";
-          send("error", { message });
-          if (!(err instanceof LlmError)) console.error("chat error:", err.message);
-        }
-      }
-
-      if (reply.trim()) {
-        conv.messages.push({ role: "assistant", content: reply, sources: sources?.length ? sources : undefined });
-        await conv.save();
-        send("done", { messageCount: conv.messages.length });
-      }
-      res.end();
-    })
-  );
+  // ---- Chat: one turn, streamed as Server-Sent Events (see routes/chat.js) ----
+  app.use("/api/conversations", chatRoutes({ config, llm, embedder, requireAuth, chatLimiter, asyncH, loadOwned }));
 
   // ---- Errors ----
   app.use("/api", (req, res) => res.status(404).json({ error: { code: "not_found", message: "Route not found" } }));
@@ -334,8 +250,8 @@ export function createApp({ config, llm, embedder }) {
     if (err.message === "Not allowed by CORS") {
       return res.status(403).json({ error: { code: "cors", message: "Origin not allowed" } });
     }
+    console.error("unhandled error:", err.stack || err.message);
     if (res.headersSent) return res.end();
-    console.error("unhandled error:", err.message);
     res.status(500).json({ error: { code: "internal", message: "Internal server error" } });
   });
 

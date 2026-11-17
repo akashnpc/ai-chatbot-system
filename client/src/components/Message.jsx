@@ -10,10 +10,11 @@ export const preloadMarkdown = () => {
   loadMarkdown().catch(() => {});
 };
 
-function TypingIndicator() {
+function TypingIndicator({ thinking }) {
   return (
-    <span className="typing" role="status" aria-label="Assistant is thinking">
+    <span className="typing" role="status" aria-label={thinking ? "Assistant is reasoning" : "Assistant is thinking"}>
       <i /><i /><i />
+      {thinking && <em className="thinking-label">Thinking…</em>}
     </span>
   );
 }
@@ -102,13 +103,20 @@ function Message({ message, onRetry }) {
       <div className="avatar" aria-hidden="true"><SparkIcon width={16} height={16} /></div>
       <div className="content">
         {waiting ? (
-          <TypingIndicator />
+          <TypingIndicator thinking={message.thinking} />
         ) : (
           <Suspense fallback={<div className="md-skeleton" aria-hidden="true" />}>
             <Markdown sources={message.sources}>{content}</Markdown>
           </Suspense>
         )}
-        {interrupted && !streaming && <p className="note">Generation stopped.</p>}
+        {interrupted && !streaming && !failed && (
+          <p className="note">
+            Generation stopped.{" "}
+            {onRetry && (
+              <button type="button" className="link" onClick={onRetry}><RetryIcon width={14} height={14} /> Regenerate</button>
+            )}
+          </p>
+        )}
         {failed && !streaming && (
           <p className="note error-note">
             {failed}{" "}
