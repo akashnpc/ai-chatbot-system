@@ -198,4 +198,7 @@ test("Groq client parses streamed SSE chunks and maps errors", async () => {
 
   const limited = createLlm({ groqApiKey: "k", groqModel: "m", groqBaseUrl: "http://x" }, async () => new Response("", { status: 429 }));
   await assert.rejects(async () => { for await (const _ of limited.stream([])) { /* drain */ } }, /rate limited/);
+
+  const gone = createLlm({ groqApiKey: "k", groqModel: "retired-model", groqBaseUrl: "http://x" }, async () => new Response("", { status: 404 }));
+  await assert.rejects(async () => { for await (const _ of gone.stream([])) { /* drain */ } }, /"retired-model" was not found.*GROQ_MODEL/);
 });

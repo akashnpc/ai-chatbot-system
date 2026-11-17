@@ -29,7 +29,7 @@ export function createLlm(config, fetchImpl = globalThis.fetch) {
           messages,
           stream: true,
           temperature: 0.6,
-          max_tokens: 1024,
+          max_tokens: 2048, // reasoning models spend part of this budget before the visible answer
         }),
         signal,
       });
@@ -41,6 +41,9 @@ export function createLlm(config, fetchImpl = globalThis.fetch) {
     if (!res.ok) {
       if (res.status === 429) throw new LlmError("The language model is rate limited. Try again shortly.", 429);
       if (res.status === 401) throw new LlmError("The language model API key was rejected", 502);
+      if (res.status === 404) {
+        throw new LlmError(`The language model "${config.groqModel}" was not found. Check the GROQ_MODEL setting.`, 502);
+      }
       throw new LlmError(`Language model error (${res.status})`, 502);
     }
 

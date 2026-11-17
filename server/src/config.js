@@ -12,7 +12,7 @@ export function loadConfig(env = process.env) {
     jwtSecret: env.JWT_SECRET || "",
     jwtExpiresIn: env.JWT_EXPIRES_IN || "7d",
     groqApiKey: env.GROQ_API_KEY || "",
-    groqModel: env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    groqModel: env.GROQ_MODEL || "openai/gpt-oss-120b",
     groqBaseUrl: env.GROQ_BASE_URL || "https://api.groq.com/openai/v1",
     corsOrigins: (env.CORS_ORIGINS || "http://localhost:5173")
       .split(",")
