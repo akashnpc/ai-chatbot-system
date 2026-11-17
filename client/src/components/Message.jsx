@@ -35,6 +35,39 @@ function CopyButton({ text }) {
   );
 }
 
+const place = (s) => (s.page ? (s.pageEnd && s.pageEnd !== s.page ? `pp. ${s.page}-${s.pageEnd}` : `p. ${s.page}`) : "");
+
+/** Where the answer came from: one chip per retrieved excerpt; click a chip to read the passage. */
+function Sources({ sources }) {
+  const [open, setOpen] = useState(null);
+  if (!sources?.length) return null;
+  const shown = sources.find((s) => s.n === open);
+  return (
+    <div className="sources" aria-label="Sources">
+      <span className="sources-label">Sources</span>
+      {sources.map((s) => (
+        <button
+          key={s.n}
+          type="button"
+          className="source-chip"
+          aria-expanded={open === s.n}
+          onClick={() => setOpen(open === s.n ? null : s.n)}
+          title={s.section || s.name}
+        >
+          <b>{s.n}</b>
+          <span>{[s.name, place(s)].filter(Boolean).join(" · ")}</span>
+        </button>
+      ))}
+      {shown && (
+        <p className="source-detail" role="note">
+          <strong>{[shown.name, place(shown), shown.section].filter(Boolean).join(" · ")}</strong>
+          {shown.snippet}…
+        </p>
+      )}
+    </div>
+  );
+}
+
 function NluChips({ intent, confidence, entities }) {
   if (!intent) return null;
   return (
@@ -72,7 +105,7 @@ function Message({ message, onRetry }) {
           <TypingIndicator />
         ) : (
           <Suspense fallback={<div className="md-skeleton" aria-hidden="true" />}>
-            <Markdown>{content}</Markdown>
+            <Markdown sources={message.sources}>{content}</Markdown>
           </Suspense>
         )}
         {interrupted && !streaming && <p className="note">Generation stopped.</p>}
@@ -84,6 +117,7 @@ function Message({ message, onRetry }) {
             )}
           </p>
         )}
+        {!streaming && <Sources sources={message.sources} />}
         {!streaming && content && (
           <div className="actions">
             <CopyButton text={content} />

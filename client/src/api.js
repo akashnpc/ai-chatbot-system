@@ -56,16 +56,34 @@ export const api = {
   getConversation: (id) => request(`/conversations/${id}`),
   renameConversation: (id, title) => request(`/conversations/${id}`, { method: "PATCH", body: { title } }),
   deleteConversation: (id) => request(`/conversations/${id}`, { method: "DELETE" }),
+  listDocuments: () => request("/documents"),
+  deleteDocument: (id) => request(`/documents/${id}`, { method: "DELETE" }),
+  /** Raw-body upload (no multipart): the server extracts, chunks and embeds the file before replying. */
+  async uploadDocument(file) {
+    let res;
+    try {
+      res = await fetch(`${BASE}/api/documents`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name) },
+        body: file,
+      });
+    } catch {
+      throw new ApiError("Cannot reach the server. Please try again.", 0);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(data?.error?.message || `Upload failed (${res.status})`, res.status);
+    return data;
+  },
 };
 
 /** Sends a message and streams the reply. Callbacks: onMeta, onToken, onError, onDone. */
-export async function streamMessage(conversationId, content, { onMeta, onToken, onError, onDone }, signal) {
+export async function streamMessage(conversationId, content, { onMeta, onSources, onToken, onError, onDone }, signal, options = {}) {
   let res;
   try {
     res = await fetch(`${BASE}/api/conversations/${conversationId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, ...options }),
       signal,
     });
   } catch (e) {
@@ -92,6 +110,7 @@ export async function streamMessage(conversationId, content, { onMeta, onToken, 
       if (!event || !data) continue;
       const payload = JSON.parse(data);
       if (event === "meta") onMeta?.(payload);
+      else if (event === "sources") onSources?.(payload.sources);
       else if (event === "token") onToken?.(payload.delta);
       else if (event === "error") onError?.(payload.message);
       else if (event === "done") onDone?.(payload);

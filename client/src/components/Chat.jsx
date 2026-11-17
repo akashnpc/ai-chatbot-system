@@ -4,6 +4,7 @@ import useAutoScroll from "../hooks/useAutoScroll.js";
 import Sidebar from "./Sidebar.jsx";
 import Message, { preloadMarkdown } from "./Message.jsx";
 import Composer from "./Composer.jsx";
+import DocumentsPanel from "./DocumentsPanel.jsx";
 import { ArrowDownIcon, MenuIcon } from "./Icons.jsx";
 
 const SUGGESTIONS = [
@@ -21,6 +22,9 @@ export default function Chat({ user, onLogout, health, theme, onToggleTheme }) {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [documents, setDocuments] = useState([]);
+  const [docLimits, setDocLimits] = useState(null);
+  const [useDocs, setUseDocs] = useState(true);
   const abortRef = useRef(null);
   const scroll = useAutoScroll(messages);
 
@@ -28,6 +32,12 @@ export default function Chat({ user, onLogout, health, theme, onToggleTheme }) {
     const r = await api.listConversations();
     setConversations(r.conversations);
     return r.conversations;
+  }, []);
+
+  const refreshDocs = useCallback(async () => {
+    const r = await api.listDocuments();
+    setDocuments(r.documents);
+    setDocLimits(r.limits);
   }, []);
 
   const openConversation = useCallback(async (id) => {
@@ -47,6 +57,7 @@ export default function Chat({ user, onLogout, health, theme, onToggleTheme }) {
 
   useEffect(() => {
     preloadMarkdown();
+    refreshDocs().catch(() => {});
     refreshList()
       .then((list) => list[0] && openConversation(list[0].id))
       .catch((e) => (e.status === 401 ? onLogout() : setError(e.message)));
@@ -138,13 +149,15 @@ export default function Chat({ user, onLogout, health, theme, onToggleTheme }) {
         {
           onMeta: (meta) =>
             setMessages((m) => m.map((x) => (x.id === userMsg.id ? { ...x, intent: meta.intent, confidence: meta.confidence, entities: meta.entities } : x))),
+          onSources: (sources) => setMessages((m) => m.map((x) => (x.id === botMsg.id ? { ...x, sources } : x))),
           onToken: (delta) => {
             pending += delta;
             if (!frame) frame = requestAnimationFrame(flush);
           },
           onError: (msg) => setError(msg),
         },
-        ac.signal
+        ac.signal,
+        { useDocuments: useDocs }
       );
     } catch (err) {
       setError(err.message);
@@ -176,7 +189,9 @@ export default function Chat({ user, onLogout, health, theme, onToggleTheme }) {
         onClose={() => setSidebarOpen(false)}
         theme={theme}
         onToggleTheme={onToggleTheme}
-      />
+      >
+        <DocumentsPanel documents={documents} limits={docLimits} onChange={refreshDocs} onError={setError} />
+      </Sidebar>
 
       <main className="chat" id="main">
         <header className="chat-header">
@@ -216,7 +231,13 @@ export default function Chat({ user, onLogout, health, theme, onToggleTheme }) {
           </div>
         )}
 
-        <Composer value={input} onChange={setInput} onSend={() => send()} onStop={stop} generating={generating} />
+        <Composer value={input} onChange={setInput} onSend={() => send()} onStop={stop} generating={generating}>
+          {documents.length > 0 && (
+            <button type="button" className="docs-toggle" aria-pressed={useDocs} onClick={() => setUseDocs((v) => !v)} title="When on, answers are grounded in your uploaded documents">
+              <span className="dot" aria-hidden="true" /> Use my documents ({documents.length})
+            </button>
+          )}
+        </Composer>
       </main>
     </div>
   );

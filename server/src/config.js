@@ -23,5 +23,17 @@ export function loadConfig(env = process.env) {
     memoryMaxMessages: num(env.MEMORY_MAX_MESSAGES, 20),
     memoryMaxChars: num(env.MEMORY_MAX_CHARS, 12000),
     nodeEnv: env.NODE_ENV || "development",
+    // --- Documents / RAG ---
+    embeddingsProvider: env.EMBEDDINGS_PROVIDER || "local", // local | api | hash
+    embeddingsModel: env.EMBEDDINGS_MODEL || "Xenova/all-MiniLM-L6-v2",
+    embeddingsApiUrl: env.EMBEDDINGS_API_URL || "",
+    embeddingsApiKey: env.EMBEDDINGS_API_KEY || "",
+    embeddingsWarmup: (env.EMBEDDINGS_WARMUP || "true") !== "false", // load the local model at startup
+    hfCacheDir: env.HF_CACHE_DIR || "",
+    maxUploadBytes: num(env.MAX_UPLOAD_BYTES, 10 * 1024 * 1024),
+    maxDocsPerUser: num(env.MAX_DOCS_PER_USER, 25),
+    maxChunksPerDoc: num(env.MAX_CHUNKS_PER_DOC, 1500),
+    ragTopK: num(env.RAG_TOP_K, 6),
+    ragContextChars: num(env.RAG_CONTEXT_CHARS, 7000),
   };
 }

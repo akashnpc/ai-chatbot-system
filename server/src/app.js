@@ -9,6 +9,9 @@ import { z } from "zod";
 import { User, Conversation } from "./models.js";
 import { analyze } from "./nlu.js";
 import { buildPrompt, LlmError } from "./llm.js";
+import { documentRoutes } from "./routes/documents.js";
+import { Document } from "./models.js";
+import { retrieve } from "./rag/retrieve.js";
 
 const isId = (id) => mongoose.isValidObjectId(id);
 
@@ -24,7 +27,7 @@ const loginSchema = z.object({
 
 const asyncH = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-export function createApp({ config, llm }) {
+export function createApp({ config, llm, embedder }) {
   if (!config.jwtSecret || config.jwtSecret.length < 16) {
     throw new Error("JWT_SECRET must be set to a random string of at least 16 characters");
   }
@@ -135,6 +138,8 @@ export function createApp({ config, llm }) {
       intent: m.intent,
       confidence: m.confidence,
       entities: m.entities || [],
+      sources: m.sources || [],
+      interrupted: m.interrupted || undefined,
       createdAt: m.createdAt,
     })),
   });
@@ -222,14 +227,17 @@ export function createApp({ config, llm }) {
     res.json(analyze(text));
   });
 
+  // ---- Documents (RAG library) ----
+  if (embedder) app.use("/api/documents", documentRoutes({ config, embedder, requireAuth, asyncH }));
+
   // ---- Chat: send a message, stream the reply as Server-Sent Events ----
   app.post(
     "/api/conversations/:id/messages",
     requireAuth,
     chatLimiter,
     asyncH(async (req, res) => {
-      const { content } = z
-        .object({ content: z.string().trim().min(1).max(config.maxMessageChars) })
+      const { content, useDocuments } = z
+        .object({ content: z.string().trim().min(1).max(config.maxMessageChars), useDocuments: z.boolean().optional() })
         .parse(req.body);
       const conv = await loadOwned(req, res);
       if (!conv) return;
@@ -262,7 +270,21 @@ export function createApp({ config, llm }) {
       });
 
       let reply = "";
+      let sources = null;
       try {
+        // Document mode (RAG): retrieve excerpts for real questions, skip it for small talk.
+        let rag = null;
+        const social = ["greeting", "farewell", "thanks", "small_talk", "help"].includes(analysis.intent);
+        if (embedder && useDocuments !== false && !social && (await Document.exists({ user: req.userId }))) {
+          // A very short follow-up ("and its price?") is searched together with the previous question.
+          const prevQuestion = [...conv.messages].reverse().slice(1).find((m) => m.role === "user")?.content;
+          const query = content.split(/\s+/).length < 6 && prevQuestion ? `${prevQuestion} ${content}` : content;
+          const { excerpts } = await retrieve({ userId: req.userId, query, embedder, topK: config.ragTopK, maxChars: config.ragContextChars });
+          rag = { excerpts };
+          sources = excerpts.map(({ text, ...s }) => s);
+          send("sources", { sources });
+        }
+
         if (!llm.configured) {
           // Honest demo mode: no LLM key is set, so show what the NLU layer detected.
           reply =
@@ -271,7 +293,7 @@ export function createApp({ config, llm }) {
             (analysis.entities.length ? analysis.entities.map((e) => `${e.text} (${e.type})`).join(", ") : "none");
           for (const part of reply.match(/[\s\S]{1,24}/g)) send("token", { delta: part });
         } else {
-          const prompt = buildPrompt({ history: conv.messages, userName: user?.name, analysis, config });
+          const prompt = buildPrompt({ history: conv.messages, userName: user?.name, analysis, config, rag });
           for await (const delta of llm.stream(prompt, { signal: ac.signal })) {
             reply += delta;
             send("token", { delta });
@@ -286,7 +308,7 @@ export function createApp({ config, llm }) {
       }
 
       if (reply.trim()) {
-        conv.messages.push({ role: "assistant", content: reply });
+        conv.messages.push({ role: "assistant", content: reply, sources: sources?.length ? sources : undefined });
         await conv.save();
         send("done", { messageCount: conv.messages.length });
       }
@@ -303,8 +325,11 @@ export function createApp({ config, llm }) {
         error: { code: "validation_error", message: err.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") },
       });
     }
-    if (err.type === "entity.parse.failed" || err.type === "entity.too.large") {
-      return res.status(400).json({ error: { code: "bad_request", message: "Invalid or too large request body" } });
+    if (err.type === "entity.too.large") {
+      return res.status(413).json({ error: { code: "too_large", message: "The request is too large" } });
+    }
+    if (err.type === "entity.parse.failed") {
+      return res.status(400).json({ error: { code: "bad_request", message: "Invalid request body" } });
     }
     if (err.message === "Not allowed by CORS") {
       return res.status(403).json({ error: { code: "cors", message: "Origin not allowed" } });

@@ -14,10 +14,18 @@ const entitySchema = new mongoose.Schema(
   { _id: false }
 );
 
+const sourceSchema = new mongoose.Schema(
+  { n: Number, documentId: String, name: String, page: Number, pageEnd: Number, section: String, score: Number, snippet: String },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     role: { type: String, enum: ["user", "assistant"], required: true },
     content: { type: String, required: true },
+    clientId: { type: String, maxlength: 64 }, // idempotency key supplied by the browser for user messages
+    interrupted: { type: Boolean }, // assistant reply that was stopped / cut off
+    sources: { type: [sourceSchema], default: undefined }, // RAG citations for an assistant reply
     intent: { type: String },
     confidence: { type: Number },
     entities: { type: [entitySchema], default: undefined },
@@ -36,5 +44,34 @@ const conversationSchema = new mongoose.Schema(
 );
 conversationSchema.index({ user: 1, updatedAt: -1 });
 
-export const User = mongoose.models.User || mongoose.model("User", userSchema);
+const documentSchema = new mongoose.Schema(
+  {
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    name: { type: String, required: true, maxlength: 200 },
+    type: { type: String, enum: ["pdf", "docx", "text"], required: true },
+    size: Number,
+    pageCount: Number,
+    chunkCount: { type: Number, default: 0 },
+    embedded: { type: Boolean, default: true }, // false = stored without vectors (keyword search only)
+    embeddingModel: String,
+  },
+  { timestamps: true }
+);
+
+// One row per chunk. `embedding` is a Float32 little-endian buffer (384 floats = 1.5 KB for MiniLM).
+const chunkSchema = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, required: true },
+  document: { type: mongoose.Schema.Types.ObjectId, ref: "Document", required: true },
+  index: Number,
+  text: { type: String, required: true },
+  page: Number,
+  pageEnd: Number,
+  section: String,
+  embedding: { type: Buffer, select: false },
+});
+chunkSchema.index({ user: 1, document: 1, index: 1 });
+
+export const Document = mongoose.models.Document || mongoose.model("Document", documentSchema);
+export const Chunk = mongoose.models.Chunk || mongoose.model("Chunk", chunkSchema);
+export const User =mongoose.models.User || mongoose.model("User", userSchema);
 export const Conversation = mongoose.models.Conversation || mongoose.model("Conversation", conversationSchema);

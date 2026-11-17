@@ -48,9 +48,11 @@ Thanks for reading!`;
 function pickReply(messages) {
   const system = messages.find((m) => m.role === "system")?.content || "";
   const last = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-  const excerpts = system.match(/\[(\d+)\] ([^\n]*)\n([\s\S]*?)(?=\n\n\[\d+\]|\n*$)/g);
-  if (system.includes("DOCUMENT EXCERPTS")) {
-    if (system.includes("NO_RELEVANT_EXCERPTS")) {
+  // Only parse the block after the marker: the rules above it also contain "[1]" examples.
+  const ctx = system.includes("DOCUMENT EXCERPTS:") ? system.split("DOCUMENT EXCERPTS:").pop() : "";
+  const excerpts = ctx.match(/\[(\d+)\] ([^\n]*)\n([\s\S]*?)(?=\n\n\[\d+\]|\n*$)/g);
+  if (ctx) {
+    if (ctx.includes("NO_RELEVANT_EXCERPTS")) {
       return "I couldn't find that in your uploaded documents.";
     }
     // Echo what the retriever supplied so tests can assert grounding.
